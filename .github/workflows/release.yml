@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D dist
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D installer-out
           node -e '
             const fs = require("fs");
             const file = "installer-out/latest.json";
