@@ -7007,3 +7007,14 @@ body,
 .reduce-motion .live-dot {
   animation: none;
 }
+
+.update-window { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: rgba(8, 9, 10, 0.92); }
+.update-card { width: min(560px, 90vw); padding: 28px; border-radius: 14px; background: #121415; border: 1px solid #25292b; }
+.update-card strong { font-size: 18px; display: block; }
+.update-card p { margin: 6px 0 20px; color: #8c9298; font-size: 13px; }
+.update-grid { display: grid; grid-template-columns: repeat(24, 1fr); gap: 4px; }
+.update-grid i { aspect-ratio: 1; border-radius: 3px; background: #1b1e1f; transition: background-color 0.35s ease; }
+.update-grid i.on { background: #5fd0bd; }
+.update-meta { display: flex; justify-content: space-between; align-items: baseline; margin-top: 18px; }
+.update-meta b { font-size: 26px; }
+.update-meta span { color: #8c9298; font-size: 13px; }

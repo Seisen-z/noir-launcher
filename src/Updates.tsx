@@ -1,18 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { desktop } from "./native";
 import { useToast } from "./Toasts";
 import { useAppVersion } from "./WindowControls";
 
-/** "idle" until a check finishes; "ready" once the new version is downloaded and verified. */
+/** Noir only looks for updates here. Downloading and installing happen in the update window. */
 type State =
   | { phase: "idle" | "checking" | "current" | "failed"; message?: string }
-  | { phase: "available" | "downloading" | "ready"; version: string; percent?: number };
-
-const KEY = "noir-auto-update";
-export const autoUpdateEnabled = () => localStorage.getItem(KEY) !== "off";
+  | { phase: "available"; version: string }
+  | { phase: "working"; version: string; percent: number; got: number; total: number; handoff: boolean };
 
 let pending: Update | null = null;
 let state: State = { phase: "idle" };
@@ -31,62 +28,101 @@ const useUpdateState = () => {
   return s;
 };
 
-/** Looks for a newer GitHub release. The plugin verifies the download's signature before installing. */
-export async function checkForUpdate(download: boolean): Promise<void> {
-  if (!desktop || state.phase === "checking" || state.phase === "downloading") return;
+/** Looks for a newer GitHub release. It never downloads anything. */
+export async function checkForUpdate(): Promise<void> {
+  if (!desktop || state.phase === "checking" || state.phase === "working") return;
   set({ phase: "checking" });
   try {
     const update = await check();
     if (!update) return set({ phase: "current" });
     pending = update;
-    if (!download) return set({ phase: "available", version: update.version });
-    await downloadUpdate();
+    set({ phase: "available", version: update.version });
   } catch (e) {
     set({ phase: "failed", message: e instanceof Error ? e.message : String(e) });
   }
 }
 
-export async function downloadUpdate(): Promise<void> {
+/** Downloads the new setup (signature checked by the plugin), then hands over to it to install and reopen Noir. */
+export async function startUpdate(): Promise<void> {
   const update = pending;
-  if (!update) return;
+  if (!update || state.phase === "working") return;
   let total = 0,
     got = 0;
-  set({ phase: "downloading", version: update.version, percent: 0 });
+  const show = (handoff = false) =>
+    set({
+      phase: "working",
+      version: update.version,
+      percent: total ? Math.min(100, Math.round((got / total) * 100)) : 0,
+      got,
+      total,
+      handoff,
+    });
+  show();
   try {
     await update.download((event) => {
       if (event.event === "Started") total = event.data.contentLength ?? 0;
       if (event.event === "Progress") {
         got += event.data.chunkLength;
-        set({
-          phase: "downloading",
-          version: update.version,
-          percent: total ? Math.min(99, Math.round((got / total) * 100)) : undefined,
-        });
+        show();
       }
     });
-    set({ phase: "ready", version: update.version });
+    show(true);
+    await new Promise((r) => setTimeout(r, 600));
+    await update.install();
   } catch (e) {
     set({ phase: "failed", message: e instanceof Error ? e.message : String(e) });
   }
 }
 
-export async function installUpdate(): Promise<void> {
-  if (!pending) return;
-  try {
-    await pending.install();
-    await relaunch();
-  } catch (e) {
-    set({ phase: "failed", message: e instanceof Error ? e.message : String(e) });
-  }
+const COLS = 24,
+  ROWS = 8;
+/** The same block grid as the Noir setup window, filled in as the download progresses. */
+function UpdateWindow({ s }: { s: Extract<State, { phase: "working" }> }) {
+  const order = useMemo(() => {
+    const list = Array.from({ length: COLS * ROWS }, (_, i) => i);
+    let seed = 7;
+    for (let i = list.length - 1; i > 0; i--) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const j = seed % (i + 1);
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }, []);
+  const lit = Math.round((s.percent / 100) * order.length);
+  const on = new Set(order.slice(0, lit));
+  const mib = (n: number) => (n / 1048576).toFixed(1);
+  return (
+    <div className="update-window" role="dialog" aria-label="Updating Noir">
+      <div className="update-card">
+        <strong>Updating Noir to {s.version}</strong>
+        <p>
+          {s.handoff
+            ? "Download complete. Starting the installer..."
+            : "Downloading the update. Noir will restart when it's done."}
+        </p>
+        <div className="update-grid">
+          {Array.from({ length: COLS * ROWS }, (_, i) => (
+            <i key={i} className={on.has(i) ? "on" : ""} />
+          ))}
+        </div>
+        <div className="update-meta">
+          <b>{s.percent}%</b>
+          <span>
+            {s.total ? `${mib(s.got)} of ${mib(s.total)} MiB` : `${mib(s.got)} MiB`}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-/** Mount once: checks shortly after launch and then every few hours, and tells the user when a version is ready. */
+/** Mount once: checks shortly after launch and then every few hours, and tells the user when a version exists. */
 export function UpdateWatcher() {
   const notify = useToast();
   const s = useUpdateState();
   useEffect(() => {
     if (!desktop || import.meta.env.DEV) return;
-    const run = () => void checkForUpdate(autoUpdateEnabled());
+    const run = () => void checkForUpdate();
     const first = window.setTimeout(run, 8000);
     const again = window.setInterval(run, 4 * 3600 * 1000);
     return () => {
@@ -94,31 +130,24 @@ export function UpdateWatcher() {
       window.clearInterval(again);
     };
   }, []);
-  const phase = s.phase === "ready" || s.phase === "available" ? s.phase : "";
+  const available = s.phase === "available";
   const version = "version" in s ? s.version : "";
   useEffect(() => {
-    if (phase === "ready")
-      notify({
-        kind: "success",
-        title: `Noir ${version} is ready`,
-        body: "Restart to finish updating. Downloads in progress will resume afterwards.",
-        action: { label: "Restart now", onClick: () => void installUpdate() },
-      });
-    if (phase === "available")
+    if (available)
       notify({
         kind: "info",
         title: `Noir ${version} is available`,
-        body: "Download the update from Settings > General.",
+        body: "Update now, or later from Settings > General.",
+        action: { label: "Update now", onClick: () => void startUpdate() },
       });
-  }, [phase, version, notify]);
-  return null;
+  }, [available, version, notify]);
+  return s.phase === "working" ? <UpdateWindow s={s} /> : null;
 }
 
 export function UpdateSettings() {
   const s = useUpdateState();
   const version = useAppVersion();
-  const [auto, setAuto] = useState(autoUpdateEnabled());
-  const busy = s.phase === "checking" || s.phase === "downloading";
+  const busy = s.phase === "checking" || s.phase === "working";
   const label =
     s.phase === "checking"
       ? "Checking for updates…"
@@ -126,13 +155,11 @@ export function UpdateSettings() {
         ? "You're on the latest version."
         : s.phase === "available"
           ? `Version ${s.version} is available.`
-          : s.phase === "downloading"
-            ? `Downloading ${s.version}${s.percent !== undefined ? ` (${s.percent}%)` : ""}…`
-            : s.phase === "ready"
-              ? `Version ${s.version} is ready to install.`
-              : s.phase === "failed"
-                ? `Couldn't check for updates${s.message ? `: ${s.message}` : "."}`
-                : "Noir checks for new releases on GitHub.";
+          : s.phase === "working"
+            ? `Updating to ${s.version}…`
+            : s.phase === "failed"
+              ? `Couldn't update${s.message ? `: ${s.message}` : "."}`
+              : "Noir checks for new releases on GitHub.";
   return (
     <section className="update-settings">
       <h2>Updates</h2>
@@ -140,32 +167,15 @@ export function UpdateSettings() {
         {version ? `Noir ${version}. ` : ""}
         {label}
       </p>
-      <div className="settings-checks">
-        <label className="settings-check">
-          <input
-            type="checkbox"
-            checked={auto}
-            onChange={(e) => {
-              localStorage.setItem(KEY, e.target.checked ? "on" : "off");
-              setAuto(e.target.checked);
-            }}
-          />
-          <span>Download updates automatically in the background</span>
-        </label>
-      </div>
-      {s.phase === "ready" ? (
-        <button className="button" onClick={() => void installUpdate()}>
-          <RefreshCw size={15} /> Restart and update
-        </button>
-      ) : s.phase === "available" ? (
-        <button className="button" onClick={() => void downloadUpdate()}>
-          <RefreshCw size={15} /> Download update
+      {s.phase === "available" ? (
+        <button className="button" onClick={() => void startUpdate()}>
+          <RefreshCw size={15} /> Update now
         </button>
       ) : (
         <button
           className="button subtle"
           disabled={busy || !desktop}
-          onClick={() => void checkForUpdate(auto)}
+          onClick={() => void checkForUpdate()}
         >
           <RefreshCw size={15} /> Check for updates
         </button>
