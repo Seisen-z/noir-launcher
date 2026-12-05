@@ -4,6 +4,76 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, RefreshCw } from "lucide-react";
 import { native } from "./native";
+export const RECOMMENDED_TRACKERS = [
+  "udp://tracker.cn.nyaa.net:6969/announce",
+  "udp://tracker.dler.com:6969/announce",
+  "udp://tracker.willy.pro:6969/announce",
+  "udp://open.demonii.com:1337/announce",
+  "udp://tracker.wildkat.net:6969/announce",
+  "udp://tracker.alt.cx:6969/announce",
+  "udp://v2.iperson.xyz:6969/announce",
+  "udp://tracker-udp.gbitt.info:80/announce",
+  "udp://tracker.opentrackr.org:1337/announce",
+  "udp://kolankoalastree.newtrackon.co.nz:1337/announce",
+  "udp://open.stealth.si:80/announce",
+  "udp://tracker.qu.ax:6969/announce",
+  "udp://tracker.torrents.observer:80/announce",
+  "udp://tracker.nyaa.vc:6969/announce",
+  "udp://mail.segso.net:6969/announce",
+  "udp://tracker.torrent.eu.org:451/announce",
+  "udp://tracker.corpscorp.online:80/announce",
+  "udp://announce.augrains.com:6969/announce",
+  "udp://open.ftorrent.com:443/announce",
+  "udp://ns575949.ip-51-222-82.net:6969/announce",
+  "udp://evan.im:6969/announce",
+  "udp://tracker.peerfect.org:6969/announce",
+  "udp://tracker.evergarden.uk:1914/announce",
+  "udp://tr4ck3r.duckdns.org:6969/announce",
+  "udp://torrent.tracker.durukanbal.com:6969/announce",
+  "udp://tracker.opentrackr.com:6969/announce",
+  "udp://tracker.transfur.org:6969/announce",
+  "udp://discover.curiousfacts.blog:6969/announce",
+  "udp://t1.itrus.su:1212/announce",
+  "udp://su-data.com:6969/announce",
+  "udp://tracker.fastpeer.top:6969/announce",
+  "udp://tracker.ducks.party:1984/announce",
+  "udp://bittorrent-tracker.e-n-c-r-y-p-t.net:1337/announce",
+  "udp://stairs.lat:6969/announce",
+  "udp://t2.itrus.su:1212/announce",
+  "udp://tracker.nyaa.net:6969/announce",
+  "udp://tracker.bunk.im:6969/announce",
+  "udp://tracker.ilibr.org:6969/announce",
+  "udp://t.overflow.biz:6969/announce",
+  "udp://tracker.okade.pro:1337/announce",
+  "udp://admin.52ywp.com:6969/announce",
+  "https://t.213891.xyz:443/announce",
+  "https://1.tracker.eu.org:443/announce",
+  "https://tracker.yume-hatsuyuki.moe:443/announce",
+  "https://tracker.7471.top:443/announce",
+  "https://tracker.qingwapt.org:443/announce",
+  "https://tracker.foreverpirates.co:443/announce",
+  "http://tracker.mywaifu.best:6969/announce",
+  "http://bt2.archive.org:6969/announce",
+  "http://bt1.archive.org:6969/announce",
+  "http://tracker.ipv6tracker.ru:80/announce",
+  "https://004430.xyz:443/announce",
+  "https://tracker.nekomi.cn:443/announce",
+  "http://tracker.renfei.net:8080/announce",
+  "https://tracker.augrains.com:443/announce",
+  "http://tracker.23794.top:6969/announce",
+  "http://tracker.internetwarriors.net:1337/announce",
+  "http://wegkxfcivgx.ydns.eu:80/announce",
+  "https://tracker.vectahosting.eu:443/announce",
+  "http://tracker.dhitechnical.com:6969/announce",
+  "udp://explodie.org:6969/announce",
+  "udp://tracker.bittor.pw:1337/announce",
+  "udp://zer0day.ch:1337/announce",
+  "udp://tracker.ilibr.org:80/announce",
+  "udp://tracker.internetwarriors.net:1337/announce",
+  "http://tracker.dler.org:6969/announce",
+  "http://open.touki.ru/announce.php",
+  "http://tracker.opentrackr.org:1337/announce",
+];
 export type DownloadConfig = {
   downloadDir: string;
   gamesDir: string;
@@ -31,8 +101,8 @@ export const downloadDefaults: DownloadConfig = {
   showMegabytes: true,
   deleteArchives: false,
   createShortcuts: true,
-  appendTrackers: false,
-  trackers: "",
+  appendTrackers: true,
+  trackers: RECOMMENDED_TRACKERS.join("\n"),
   appendTrackersUrl: false,
   trackersUrl: "",
 };
@@ -261,6 +331,20 @@ export function DownloadSettings({ general = false }: { general?: boolean }) {
             "appendTrackers",
             "Automatically append these trackers to new downloads",
           )}
+          <button
+            type="button"
+            className="button subtle small"
+            disabled={pending}
+            onClick={() =>
+              patch({
+                appendTrackers: true,
+                trackers: RECOMMENDED_TRACKERS.join("\n"),
+              })
+            }
+          >
+            Use recommended trackers ({RECOMMENDED_TRACKERS.length}, tested
+            working)
+          </button>
           <label className="field">
             <span className="sr-only">Tracker URLs</span>
             <textarea

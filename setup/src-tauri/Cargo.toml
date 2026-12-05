@@ -1,0 +1,18 @@
+[package]
+name = "noir-setup"
+version = "1.0.1"
+description = "Noir Setup"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = "2"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

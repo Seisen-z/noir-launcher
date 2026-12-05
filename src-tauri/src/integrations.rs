@@ -63,6 +63,24 @@ impl Integrations {
         }
         Ok(json!(connections))
     }
+    /// Re-creates account-synced Steam connections on this PC. Only identity and
+    /// owned-game metadata are restored; no credentials ever leave a device.
+    pub fn restore(&self, user: &str, items: &Value) -> Result<(), String> {
+        let list = items.as_array().ok_or("Missing connections")?;
+        for item in list.iter().take(2) {
+            let Ok(connection) = serde_json::from_value::<Connection>(item.clone()) else {
+                continue;
+            };
+            if connection.provider != "steam" || validate_connection(&connection).is_err() {
+                continue;
+            }
+            let file = self.directory(user)?.join("steam.json");
+            if !file.exists() {
+                self.save(user, &connection)?;
+            }
+        }
+        Ok(())
+    }
     fn save(&self, user: &str, connection: &Connection) -> Result<(), String> {
         validate_connection(connection)?;
         store::atomic_json(

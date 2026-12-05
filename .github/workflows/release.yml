@@ -36,3 +36,45 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+      - name: Build Noir Setup (branded installer that carries the real installer)
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          nsis=$(ls "$PWD"/src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+          oldname=$(basename "$nsis")
+          export NOIR_INSTALLER="$nsis"
+          (cd setup && npx tauri build --no-bundle)
+          new="Noir_${TAG}.exe"
+          mkdir dist
+          cp setup/src-tauri/target/release/noir-setup.exe "dist/$new"
+          # The updater downloads this same file, so it is signed with the updater key.
+          npx tauri signer sign "dist/$new"
+          sig=$(cat "dist/$new.sig")
+          echo "OLD=$oldname" >> "$GITHUB_ENV"
+          echo "NEW=$new" >> "$GITHUB_ENV"
+          echo "SIG=$sig" >> "$GITHUB_ENV"
+      - name: Publish Noir_vX.Y.Z.exe and point the updater at it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D dist
+          node -e '
+            const fs = require("fs");
+            const file = "dist/latest.json";
+            const json = JSON.parse(fs.readFileSync(file, "utf8"));
+            const target = Object.values(json.platforms).filter((p) => p.url.includes(process.env.OLD));
+            if (!target.length) throw new Error("installer not found in latest.json");
+            for (const p of target) {
+              p.url = p.url.split(process.env.OLD).join(process.env.NEW);
+              p.signature = process.env.SIG;
+            }
+            fs.writeFileSync(file, JSON.stringify(json, null, 2));
+          '
+          gh release upload "$TAG" "dist/$NEW" dist/latest.json --clobber -R "$GITHUB_REPOSITORY"
+          gh release delete-asset "$TAG" "$OLD" -y -R "$GITHUB_REPOSITORY"
+          gh release delete-asset "$TAG" "$OLD.sig" -y -R "$GITHUB_REPOSITORY" || true

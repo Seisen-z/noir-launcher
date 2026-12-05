@@ -28,6 +28,7 @@ import {
   Check,
 } from "lucide-react";
 import { native } from "./native";
+import { CatalogueFilters, type ExtraFilters } from "./CatalogueFilters";
 import { GameProgress } from "./GameProgress";
 import { HydraDownloads } from "./HydraDownloads";
 import { GameFacts, MoreLikeThis } from "./GameExtras";
@@ -182,6 +183,19 @@ function GameCard({
     </button>
   );
 }
+/** Page numbers to show: first, last and a window around the current page (0 = gap). */
+function pageWindow(page: number, pages: number) {
+  const keep = new Set([1, pages]);
+  for (let n = page - 2; n <= page + 2; n++)
+    if (n >= 1 && n <= pages) keep.add(n);
+  const list = [...keep].sort((a, b) => a - b);
+  const out: number[] = [];
+  list.forEach((n, i) => {
+    if (i && n - list[i - 1] > 1) out.push(0);
+    out.push(n);
+  });
+  return out;
+}
 export function CatalogueView({
   mode,
   data,
@@ -192,10 +206,16 @@ export function CatalogueView({
   classics,
   onClassics,
   onGenres,
+  extra,
+  onExtra,
+  sources,
   onPage,
   onGame,
   onLibrary,
 }: {
+  extra: ExtraFilters;
+  onExtra: (value: ExtraFilters) => void;
+  sources: Source[];
   mode: "home" | "catalogue";
   data: Catalogue;
   loading: boolean;
@@ -241,17 +261,14 @@ export function CatalogueView({
           ),
         )
       : data.edges;
-  // Endless scrolling instead of page buttons.
-  useEffect(() => {
-    const node = more.current;
-    if (!node || loading || data.edges.length >= data.count) return;
-    const watcher = new IntersectionObserver(
-      (entries) => entries[0].isIntersecting && onPage(page + 1),
-      { rootMargin: "600px" },
-    );
-    watcher.observe(node);
-    return () => watcher.disconnect();
-  }, [loading, data.edges.length, data.count, page, onPage]);
+  const pages = Math.max(1, Math.min(1000, Math.ceil(data.count / 24)));
+  const goTo = (next: number) => {
+    const target = Math.max(1, Math.min(pages, next));
+    if (target === page) return;
+    onPage(target);
+    more.current?.closest(".content, main")?.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
+  };
   const surprise = async () => {
     setSurprising(true);
     try {
@@ -415,57 +432,50 @@ export function CatalogueView({
                   : "Steam and Epic catalogue"}
               </p>
             </div>
-            <div className="filter-panel">
-              <h3>
-                Genres <span>{genres.length || "All"}</span>
-              </h3>
-              {[
-                "Action",
-                "Adventure",
-                "RPG",
-                "Strategy",
-                "Simulation",
-                "Indie",
-                "Sports",
-                "Racing",
-                "Casual",
-              ].map((g) => (
-                <label key={g} className="checkbox-field">
-                  <input
-                    type="checkbox"
-                    checked={genres.includes(g)}
-                    onChange={() =>
-                      onGenres(
-                        genres.includes(g)
-                          ? genres.filter((x) => x !== g)
-                          : [...genres, g],
-                      )
-                    }
-                  />
-                  {g}
-                </label>
-              ))}
-              {genres.length > 0 && (
-                <button
-                  className="button subtle small"
-                  onClick={() => onGenres([])}
-                >
-                  Clear filters
-                </button>
-              )}
-            </div>
-            <div className="filter-panel">
-              <h3>Download sources</h3>
-              <p>
-                Manage your enabled providers in Settings. Matching releases
-                appear on each game page.
-              </p>
-            </div>
+            <CatalogueFilters
+              genres={genres}
+              onGenres={onGenres}
+              extra={extra}
+              onExtra={onExtra}
+              sources={sources}
+            />
           </aside>
         )}
       </div>
-      {!error && data.edges.length < data.count && (
-        <div ref={more} className="catalogue-more" aria-hidden="true" />
+      {mode === "catalogue" && !error && pages > 1 && (
+        <nav ref={more} className="catalogue-pager" aria-label="Catalogue pages">
+          <button
+            className="button subtle"
+            disabled={loading || page <= 1}
+            onClick={() => goTo(page - 1)}
+          >
+            Previous
+          </button>
+          {pageWindow(page, pages).map((n, i) =>
+            n === 0 ? (
+              <span key={`gap${i}`} className="catalogue-pager__gap">
+                ...
+              </span>
+            ) : (
+              <button
+                key={n}
+                className={n === page ? "button active" : "button subtle"}
+                aria-current={n === page ? "page" : undefined}
+                disabled={loading}
+                onClick={() => goTo(n)}
+              >
+                {n}
+              </button>
+            ),
+          )}
+          <button
+            className="button subtle"
+            disabled={loading || page >= pages}
+            onClick={() => goTo(page + 1)}
+          >
+            Next
+          </button>
+        </nav>
       )}
     </div>
   );
@@ -484,6 +494,7 @@ export function GameView({
   onOpenGame,
   onAdd,
   onRemove,
+  onLocate,
   onStarted,
   onSources,
   onBack,
@@ -501,6 +512,7 @@ export function GameView({
   onOpenGame: (game: CatalogueGame) => void;
   onAdd: () => void;
   onRemove: () => void;
+  onLocate?: () => void;
   onStarted: () => void;
   onSources: () => void;
   onBack: () => void;
@@ -635,6 +647,16 @@ export function GameView({
               >
                 <Play size={17} />
                 {playing ? "Playing" : "Play"}
+              </button>
+            )}
+            {member && onLocate && (
+              <button
+                className="button subtle"
+                disabled={playing}
+                onClick={onLocate}
+              >
+                <FolderOpen size={16} />
+                {installed ? "Game location" : "Locate game"}
               </button>
             )}
             {game.shop !== "custom" && (
@@ -1204,6 +1226,9 @@ export function SourcesPanel({
                 >
                   {source.id ? "Indexed" : "Pending sync"}
                 </span>
+                {source.builtin && (
+                  <span className="source-state builtin">Built-in</span>
+                )}
               </h3>
               <small>
                 {source.downloadCount.toLocaleString()} releases
@@ -1228,14 +1253,18 @@ export function SourcesPanel({
               />
               <span>{source.enabled ? "Enabled" : "Disabled"}</span>
             </label>
-            <button
-              className="icon-button"
-              disabled={pending}
-              aria-label={`Remove ${source.name}`}
-              onClick={() => setConfirm(source)}
-            >
-              <Trash2 size={17} />
-            </button>
+            {source.builtin ? (
+              <span className="icon-button-spacer" aria-hidden="true" />
+            ) : (
+              <button
+                className="icon-button"
+                disabled={pending}
+                aria-label={`Remove ${source.name}`}
+                onClick={() => setConfirm(source)}
+              >
+                <Trash2 size={17} />
+              </button>
+            )}
           </article>
         ))}
       </div>

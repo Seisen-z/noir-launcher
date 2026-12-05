@@ -27,3 +27,6 @@ tests/_*
 .claude/
 *.log
 *.local
+
+setup/src-tauri/target/
+setup/src-tauri/gen/

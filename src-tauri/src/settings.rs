@@ -52,11 +52,62 @@ impl Default for Notifications {
         }
     }
 }
+/// Window and startup behaviour (stored per PC, never synced).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct System {
+    pub close_to_tray: bool,
+    pub launch_at_startup: bool,
+    pub start_minimized: bool,
+    pub reduce_motion: bool,
+    pub discord_presence: bool,
+}
+impl Default for System {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            launch_at_startup: false,
+            start_minimized: true,
+            reduce_motion: false,
+            discord_presence: true,
+        }
+    }
+}
+pub static DISCORD_PRESENCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Adds or removes Noir's per-user startup entry. Debug builds never register themselves.
+pub fn apply_system(system: &System) -> Result<(), String> {
+    CLOSE_TO_TRAY.store(system.close_to_tray, std::sync::atomic::Ordering::SeqCst);
+    DISCORD_PRESENCE.store(system.discord_presence, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        if cfg!(debug_assertions) {
+            return Ok(());
+        }
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(RUN_KEY)
+            .map_err(|e| e.to_string())?;
+        if system.launch_at_startup {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut command = format!("\"{}\"", exe.display());
+            if system.start_minimized {
+                command.push_str(" --minimized");
+            }
+            key.set_value("Noir", &command).map_err(|e| e.to_string())?;
+        } else {
+            let _ = key.delete_value("Noir");
+        }
+    }
+    Ok(())
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Device {
     pub content: Content,
     pub notifications: Notifications,
+    pub system: System,
 }
 pub fn read(root: &Path) -> Result<Device, String> {
     let file = root.join("device-settings.json");
@@ -84,5 +135,6 @@ pub fn write(root: &Path, value: Device) -> Result<Device, String> {
         return Err("Notification volume must be between 0 and 100 percent".into());
     }
     crate::store::atomic_json(&root.join("device-settings.json"), &value)?;
+    apply_system(&value.system)?;
     Ok(value)
 }

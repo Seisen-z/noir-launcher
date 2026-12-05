@@ -38,7 +38,7 @@ pub struct Preparation {
     pub shortcut_path: String,
     pub shortcut_arguments: Vec<String>,
 }
-fn normalized(text: &str) -> String {
+pub fn normalized(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -157,22 +157,63 @@ fn choose(files: &[PathBuf], title: &str, known: &[String]) -> Option<PathBuf> {
     }
     None
 }
+/// Best guess at a game's launch file when several programs are present: prefers a file named like the
+/// folder, then shallow and large files, and skips editors, crash reporters, anti-cheat and launchers.
+pub fn guess(root: &Path, title: &str) -> Option<PathBuf> {
+    const SKIP: &[&str] = &[
+        "editor", "crash", "report", "sndrpt", "bugsplat", "anticheat", "eac", "gameservice",
+        "helper", "config", "benchmark", "updater", "patcher", "webview", "redist", "dotnet",
+        "unins", "setup", "install", "launcher", "server", "tool", "cef", "dxweb",
+    ];
+    let wanted = normalized(title);
+    let base = fs::canonicalize(root).ok()?;
+    scan(root)
+        .ok()?
+        .into_iter()
+        .filter(|p| !utility(p))
+        .filter(|p| {
+            let name = p
+                .file_stem()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            !SKIP.iter().any(|s| name.contains(s))
+        })
+        .map(|p| {
+            let stem = p.file_stem().map(|n| normalized(&n.to_string_lossy())).unwrap_or_default();
+            let named = !stem.is_empty() && (wanted.contains(&stem) || stem.contains(&wanted));
+            let depth = p.strip_prefix(&base).map(|r| r.components().count()).unwrap_or(9) as i64;
+            let megabytes = (fs::metadata(&p).map(|m| m.len()).unwrap_or(0) / 1_048_576) as i64;
+            let score = if named { 100_000 } else { 0 } - depth * 400 + megabytes.min(2_000);
+            (score, p)
+        })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, p)| p)
+}
 async fn executable(
     service: &Downloads,
     job: &Job,
     root: &Path,
 ) -> Result<Option<PathBuf>, String> {
+    detect(&service.root, &job.title, &job.game_id, root).await
+}
+/// Finds the launch executable inside an existing game folder (used by "Locate game").
+pub async fn detect(
+    data_root: &Path,
+    title: &str,
+    game_id: &str,
+    root: &Path,
+) -> Result<Option<PathBuf>, String> {
     let files = scan(root)?;
-    if let Some(file) = choose(&files, &job.title, &[]) {
+    if let Some(file) = choose(&files, title, &[]) {
         return Ok(Some(file));
     }
-    let Some(id) = job.game_id.strip_prefix("steam:") else {
+    let Some(id) = game_id.strip_prefix("steam:") else {
         return Ok(None);
     };
     if files.is_empty() {
         return Ok(None);
     }
-    let cache = service.root.join("game-executables.json");
+    let cache = data_root.join("game-executables.json");
     let fresh = fs::metadata(&cache)
         .and_then(|m| m.modified())
         .ok()
@@ -224,7 +265,7 @@ async fn executable(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    Ok(choose(&files, &job.title, &known))
+    Ok(choose(&files, title, &known))
 }
 fn archives(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();

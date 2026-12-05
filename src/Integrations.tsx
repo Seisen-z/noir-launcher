@@ -1,5 +1,5 @@
 import { useToastMessage } from "./Toasts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   ExternalLink,
@@ -20,7 +20,7 @@ export type OwnedGame = {
   namespace: string;
   catalogId: string;
 };
-type Connection = {
+export type Connection = {
   provider: "steam" | "epic";
   accountId: string;
   displayName: string;
@@ -34,8 +34,10 @@ export function Integrations({
   user,
   onSignIn,
   onImport,
+  onChanged,
 }: {
   user?: string;
+  onChanged?: (connections: Connection[]) => void;
   onSignIn: () => void;
   onImport: (games: Game[]) => Promise<void>;
 }) {
@@ -48,10 +50,17 @@ export function Integrations({
     [manual, setManual] = useState(false),
     [code, setCode] = useState(""),
     [disconnect, setDisconnect] = useState<Connection | null>(null);
-  const reload = useCallback(async () => {
-    if (user)
-      setConnections(await native<Connection[]>("integration_list", { user }));
-  }, [user]);
+  const changed = useRef(onChanged);
+  changed.current = onChanged;
+  const reload = useCallback(
+    async (notify = false) => {
+      if (!user) return;
+      const list = await native<Connection[]>("integration_list", { user });
+      setConnections(list);
+      if (notify) changed.current?.(list);
+    },
+    [user],
+  );
   useEffect(() => {
     setConnections([]);
     setSelected(null);
@@ -73,7 +82,7 @@ export function Integrations({
         setNotice(
           `${e.payload.provider === "steam" ? "Steam" : "Epic Games"} connected. Owned library refreshed.`,
         );
-        reload().catch((e) => setError(message(e)));
+        reload(true).catch((e) => setError(message(e)));
       }
     });
     return () => {
@@ -415,7 +424,7 @@ export function Integrations({
                 });
                 setDisconnect(null);
                 setSelected(null);
-                await reload();
+                await reload(true);
                 setNotice("Store account disconnected.");
               })
             }

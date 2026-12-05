@@ -11,6 +11,20 @@ export type ContentPreferences = {
   hideEpicBadge: boolean;
   animatedArtwork: boolean;
 };
+export type SystemPreferences = {
+  closeToTray: boolean;
+  launchAtStartup: boolean;
+  startMinimized: boolean;
+  reduceMotion: boolean;
+  discordPresence: boolean;
+};
+export const defaultSystem: SystemPreferences = {
+  closeToTray: true,
+  launchAtStartup: false,
+  startMinimized: true,
+  reduceMotion: false,
+  discordPresence: true,
+};
 export type NotificationPreferences = {
   downloadComplete: boolean;
   gameReady: boolean;
@@ -22,6 +36,7 @@ export type NotificationPreferences = {
 export type DeviceSettings = {
   content: ContentPreferences;
   notifications: NotificationPreferences;
+  system: SystemPreferences;
 };
 export const defaultContent: ContentPreferences = {
   autoplayTrailers: true,
@@ -46,6 +61,7 @@ export const defaultNotifications: NotificationPreferences = {
 export const defaultDevice: DeviceSettings = {
   content: defaultContent,
   notifications: defaultNotifications,
+  system: defaultSystem,
 };
 export const ContentContext = createContext(defaultContent);
 export async function notificationSound(volume: number) {

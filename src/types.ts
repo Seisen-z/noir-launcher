@@ -26,11 +26,15 @@ export type PlaySession = {
   started_at: string;
   seconds: number;
 };
+export type Collection = { id: string; name: string; game_ids: string[] };
 export type Preferences = {
   sort: string;
   start_page: string;
   content?: ContentPreferences;
   notifications?: NotificationPreferences;
+  /** Steam connection metadata synced with the account (no credentials). */
+  integrations?: unknown[];
+  collections?: Collection[];
   updated_at: string;
 };
 export type Library = {
@@ -88,6 +92,7 @@ export type Source = {
   downloadCount: number;
   syncedAt: string | null;
   error: string | null;
+  builtin?: boolean;
 };
 export type Repack = {
   id: string;

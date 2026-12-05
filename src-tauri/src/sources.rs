@@ -25,6 +25,8 @@ pub struct Source {
     pub download_count: u64,
     pub synced_at: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub builtin: bool,
 }
 pub struct Sources {
     root: PathBuf,
@@ -33,12 +35,18 @@ pub struct Sources {
 impl Sources {
     pub fn new(root: PathBuf) -> Result<Self, String> {
         let path = root.join("download-sources.json");
-        let items = if path.exists() {
+        let mut items: Vec<Source> = if path.exists() {
             crate::store::read_json(&path)?
         } else {
-            DEFAULTS
-                .into_iter()
-                .map(|(name, url)| Source {
+            Vec::new()
+        };
+        // Built-in sources always exist, are flagged, and cannot be removed.
+        for item in &mut items {
+            item.builtin = DEFAULTS.iter().any(|d| d.1 == item.url);
+        }
+        for (name, url) in DEFAULTS {
+            if !items.iter().any(|s| s.url == url) {
+                items.push(Source {
                     name: name.into(),
                     url: url.into(),
                     enabled: true,
@@ -47,9 +55,10 @@ impl Sources {
                     download_count: 0,
                     synced_at: None,
                     error: None,
-                })
-                .collect()
-        };
+                    builtin: true,
+                });
+            }
+        }
         let result = Self { root, items };
         result.save()?;
         Ok(result)
@@ -92,8 +101,12 @@ impl Sources {
                 download_count: 0,
                 synced_at: None,
                 error: None,
+                builtin: false,
             });
         } else if action == "source_remove" {
+            if self.items.iter().any(|s| s.url == url && s.builtin) {
+                return Err("Built-in sources can be disabled but not removed".into());
+            }
             self.items.retain(|s| s.url != url);
         } else if action == "source_toggle" {
             let item = self

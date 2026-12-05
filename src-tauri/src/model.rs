@@ -51,6 +51,14 @@ pub struct ActiveGame {
     pub pid: u32,
     pub process_start: u64,
 }
+/// A named list of library games (synced with the account).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub game_ids: Vec<String>,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Preferences {
     pub sort: String,
@@ -59,6 +67,11 @@ pub struct Preferences {
     pub content: crate::settings::Content,
     #[serde(default)]
     pub notifications: crate::settings::Notifications,
+    /// Store connections (identity + owned games only, never credentials).
+    #[serde(default)]
+    pub integrations: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub collections: Vec<Collection>,
     pub updated_at: String,
 }
 impl Default for Preferences {
@@ -68,6 +81,8 @@ impl Default for Preferences {
             start_page: "discover".into(),
             content: Default::default(),
             notifications: Default::default(),
+            integrations: Vec::new(),
+            collections: Vec::new(),
             updated_at: "1970-01-01T00:00:00.000Z".into(),
         }
     }

@@ -73,6 +73,15 @@ export function NotificationSettings({
   disabled: boolean;
 }) {
   const [testing, setTesting] = useState(false);
+  // Dragging only moves the draft; the setting is saved once, when the drag ends.
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? Math.round(value.volume * 100);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    if (draft !== Math.round(value.volume * 100))
+      onChange({ ...value, volume: draft / 100 });
+  };
   const notify = useToast();
   const check = (
     field: "downloadComplete" | "gameReady" | "newRelease" | "desktop",
@@ -136,13 +145,15 @@ export function NotificationSettings({
             min="0"
             max="100"
             step="1"
-            value={Math.round(value.volume * 100)}
+            value={shown}
             disabled={disabled}
-            onChange={(event) =>
-              onChange({ ...value, volume: Number(event.target.value) / 100 })
-            }
+            style={{ "--pct": `${shown}%` } as React.CSSProperties}
+            onChange={(event) => setDraft(Number(event.target.value))}
+            onPointerUp={commit}
+            onKeyUp={commit}
+            onBlur={commit}
           />
-          <output>{Math.round(value.volume * 100)}%</output>
+          <output>{shown}%</output>
         </div>
       </label>
       <p className="muted">

@@ -72,8 +72,8 @@ impl Default for Config {
             show_megabytes: true,
             delete_archives: false,
             create_shortcuts: true,
-            append_trackers: false,
-            trackers: String::new(),
+            append_trackers: true,
+            trackers: crate::transfer_options::RECOMMENDED_TRACKERS.join("\n"),
             append_trackers_url: false,
             trackers_url: String::new(),
         }

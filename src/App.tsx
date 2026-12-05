@@ -1,4 +1,4 @@
-import noirGlyph from "./assets/brand/noir-glyph.svg";
+import noirGlyph from "./assets/brand/noir-glyph.png";
 import { startPeriodicBackups } from "./periodic-backups.mjs";
 import {
   backupPlayingSaves,
@@ -21,6 +21,7 @@ import {
   defaultContent,
   defaultNotifications,
   defaultDevice,
+  defaultSystem,
   notificationSound,
 } from "./preferences";
 import type {
@@ -30,6 +31,8 @@ import type {
 } from "./preferences";
 import { AuthDialog } from "./AuthDialog";
 import { Integrations } from "./Integrations";
+import { SystemSettings } from "./SystemSettings";
+import { emptyExtra, type ExtraFilters } from "./CatalogueFilters";
 import { Modal, Art } from "./components";
 import {
   CatalogueView,
@@ -66,6 +69,21 @@ import {
   SlidersHorizontal,
   AlertCircle,
   Trophy,
+  Bird,
+  Bot,
+  Cat,
+  Crown,
+  Dog,
+  Fish,
+  Flame,
+  Gem,
+  Ghost,
+  Rabbit,
+  Rocket,
+  Skull,
+  Smile,
+  Squirrel,
+  Swords,
 } from "lucide-react";
 import {
   cloud,
@@ -81,6 +99,12 @@ import type { StatsOverview } from "./GameProgress";
 import { HydraHome } from "./HydraHome";
 import { CloudSaves } from "./CloudSaves";
 import { LibraryCard, LibraryToolbar } from "./HydraLibrary";
+import {
+  CollectionBar,
+  CollectionGames,
+  ScanResults,
+  type ScanResult,
+} from "./LibraryExtras";
 import { emptyLibrary } from "./types";
 import type {
   Catalogue,
@@ -101,11 +125,40 @@ type Page =
   | "cloud"
   | "settings";
 const stamp = () => new Date().toISOString();
+/** Splits "-a \"b c\" -d" into ["-a", "b c", "-d"]. */
+const splitArguments = (text: string) =>
+  [...text.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+const joinArguments = (args: string[]) =>
+  args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
 const duration = (s: number) =>
   s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.floor(s / 60)} min`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const image = (g: CatalogueGame | Game) =>
   "image" in g ? g.image : g.libraryImageUrl || g.coverImageUrl || "";
+/* A random-looking but stable character for each account (picked from its id). */
+const CHARACTERS = [
+  Ghost, Bot, Skull, Cat, Dog, Rabbit, Bird, Fish, Squirrel, Rocket, Crown,
+  Swords, Smile, Gem, Flame,
+];
+const CHARACTER_COLORS = [
+  "#e8a15a", "#6ea8fe", "#7ad19a", "#d98cd9", "#f0707a", "#e0c35a", "#5fd0d0",
+  "#9b8cff",
+];
+function CharacterAvatar({ seed }: { seed: string }) {
+  let h = 0;
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const Icon = CHARACTERS[h % CHARACTERS.length];
+  const color = CHARACTER_COLORS[(h >>> 8) % CHARACTER_COLORS.length];
+  return (
+    <span
+      className="avatar-character"
+      style={{ background: `${color}26`, color }}
+      aria-hidden="true"
+    >
+      <Icon size="62%" strokeWidth={2} />
+    </span>
+  );
+}
 function Mark() {
   return (
     <img
@@ -125,7 +178,7 @@ export default function App() {
     return url.startsWith("https://") ? (
       <img className="avatar-img" src={url} alt="" draggable={false} />
     ) : (
-      <img className="avatar-mark" src={noirGlyph} alt="" draggable={false} />
+      <CharacterAvatar seed={session?.user.id ?? ""} />
     );
   };
   const [session, setSession] = useState<Session | null>(null),
@@ -149,13 +202,18 @@ export default function App() {
   const [selected, setSelected] = useState<Game | null>(null),
     [custom, setCustom] = useState(false),
     [customTitle, setCustomTitle] = useState(""),
+    [linked, setLinked] = useState<CatalogueGame | null>(null),
+    [matches, setMatches] = useState<CatalogueGame[]>([]),
     [sideFilter, setSideFilter] = useState("");
   const [paths, setPaths] = useState<Install>({
       executable: "",
       save_dir: "",
       arguments: [],
     }),
-    [argumentText, setArgumentText] = useState("[]");
+    [argumentText, setArgumentText] = useState(""),
+    [collectionId, setCollectionId] = useState<string | null>(null),
+    [editCollection, setEditCollection] = useState<string | null>(null),
+    [scan, setScan] = useState<{ folder: string; results: ScanResult[] } | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]),
     [snapshotGame, setSnapshotGame] = useState(""),
     [snapshotLoading, setSnapshotLoading] = useState(false),
@@ -188,6 +246,7 @@ export default function App() {
           setDevice({
             content: { ...defaultContent, ...value.content },
             notifications: { ...defaultNotifications, ...value.notifications },
+            system: { ...defaultSystem, ...value.system },
           });
         if (active) setDeviceReady(true);
       })
@@ -200,6 +259,7 @@ export default function App() {
   }, []);
 
   const [genres, setGenres] = useState<string[]>([]);
+  const [extra, setExtra] = useState<ExtraFilters>(emptyExtra);
   const [classics, setClassics] = useState(false);
   const [detail, setDetail] = useState<CatalogueGame | null>(null);
   const [detailOrigin, setDetailOrigin] = useState<Page>("catalogue");
@@ -233,6 +293,12 @@ export default function App() {
       active = false;
     };
   }, []);
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      "reduce-motion",
+      device.system.reduceMotion,
+    );
+  }, [device.system.reduceMotion]);
   const user = session?.user.id;
   const content = user
     ? (library.preferences.content ?? device.content)
@@ -284,6 +350,28 @@ export default function App() {
   );
   const busyRef = useRef(false),
     loadedUser = useRef<string>();
+  useEffect(() => {
+    const text = customTitle.trim();
+    if (!custom || selected || linked || text.length < 2 || !desktop) {
+      setMatches([]);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      native<Catalogue>("catalogue", {
+        query: text,
+        page: 1,
+        genres: [],
+        classics: false,
+      })
+        .then((v) => live && setMatches(v.edges.slice(0, 6)))
+        .catch(() => live && setMatches([]));
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [custom, selected, linked, customTitle]);
   const clearModal = useCallback(() => {
     if (!busyRef.current) {
       setSelected(null);
@@ -546,6 +634,12 @@ export default function App() {
       )
         setPage(local.preferences.start_page as Page);
       await sync(id);
+      const savedStores = libraryRef.current.preferences.integrations;
+      if (savedStores?.length)
+        await native("integration_restore", {
+          user: id,
+          connections: savedStores,
+        }).catch(() => {});
       await retryPendingSaves(id, libraryRef.current, saveProblem);
       await cleanupSaveArchives(id).catch(() => {});
     });
@@ -559,26 +653,16 @@ export default function App() {
         query,
         page: cataloguePage,
         genres,
+        tags: extra.tags,
+        developers: extra.developers,
+        publishers: extra.publishers,
+        sources: extra.sources,
+        years: extra.years,
         classics,
       })
         .then((v) => {
           if (!active) return;
-          setCatalogue((old) =>
-            cataloguePage > 1
-              ? {
-                  ...v,
-                  edges: [
-                    ...old.edges,
-                    ...v.edges.filter(
-                      (g) =>
-                        !old.edges.some(
-                          (o) => o.shop === g.shop && o.objectId === g.objectId,
-                        ),
-                    ),
-                  ],
-                }
-              : v,
-          );
+          setCatalogue(v);
         })
         .catch((e) => {
           if (active) {
@@ -594,7 +678,18 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [query, cataloguePage, genres, sourceKey, classics]);
+  }, [
+    query,
+    cataloguePage,
+    genres,
+    extra.tags,
+    extra.developers,
+    extra.publishers,
+    extra.sources,
+    extra.years,
+    sourceKey,
+    classics,
+  ]);
   useEffect(() => {
     if (!desktop) return;
     const handlers = [
@@ -950,8 +1045,19 @@ export default function App() {
             ? [{ name: "Game executable", extensions: ["exe"] }]
             : undefined,
       });
-      if (typeof value === "string")
+      if (typeof value === "string") {
         setPaths((p) => ({ ...p, [field]: value }));
+        if (field === "executable" && custom && !customTitle.trim()) {
+          const base = value.split(/[\\/]/).pop() ?? "";
+          setCustomTitle(
+            base
+              .replace(/\.exe$/i, "")
+              .replace(/[_-]+/g, " ")
+              .replace(/([a-z])([A-Z])/g, "$1 $2")
+              .trim(),
+          );
+        }
+      }
     } catch (e) {
       setProblem(errorText(e));
     }
@@ -960,19 +1066,18 @@ export default function App() {
     e.preventDefault();
     operation(async () => {
       if (!user) return;
-      const args: unknown = JSON.parse(argumentText);
-      if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
-        throw new Error("Arguments must be a JSON array of strings.");
+      const args = splitArguments(argumentText);
       let game = selected;
-      if (custom) {
+      if (custom && !selected) {
         if (!customTitle.trim()) throw new Error("Enter a game title.");
-        const object_id = crypto.randomUUID();
+        const object_id = linked ? linked.objectId : crypto.randomUUID();
+        const shop = linked ? linked.shop : "custom";
         game = {
-          id: `custom:${object_id}`,
-          shop: "custom",
+          id: `${shop}:${object_id}`,
+          shop,
           object_id,
-          title: customTitle.trim(),
-          image: "",
+          title: linked ? linked.title : customTitle.trim(),
+          image: linked ? image(linked) : "",
           favorite: false,
           deleted: false,
           updated_at: stamp(),
@@ -984,7 +1089,7 @@ export default function App() {
           user,
           gameId: game.id,
           install: { ...paths, arguments: args },
-          game: custom ? game : null,
+          game: custom && !selected ? game : null,
         }),
       );
       if (custom) {
@@ -997,6 +1102,53 @@ export default function App() {
       setSelected(null);
       setCustom(false);
       setNotice("Game paths saved for this PC.");
+    });
+  };
+  /** Point a library game at an install that already exists on this PC. */
+  const locate = (g: Game) => {
+    if (!user) {
+      askAccount();
+      return;
+    }
+    const current = libraryRef.current.installs[g.id];
+    setLinked(null);
+    setMatches([]);
+    setCustomTitle(g.title);
+    setPaths({
+      executable: current?.executable ?? "",
+      save_dir: current?.save_dir ?? "",
+      save_dirs: current?.save_dirs,
+      arguments: current?.arguments ?? [],
+    });
+    setArgumentText(joinArguments(current?.arguments ?? []));
+    setSelected(g);
+    setCustom(true);
+  };
+  const pickLocation = async (game: Game, folder: boolean) => {
+    let value: string | string[] | null;
+    try {
+      value = await open({
+        directory: folder,
+        multiple: false,
+        title: folder ? "Choose the game's folder" : "Choose the game executable",
+        filters: folder ? undefined : [{ name: "Game executable", extensions: ["exe"] }],
+      });
+    } catch (e) {
+      setProblem(errorText(e));
+      return;
+    }
+    if (typeof value !== "string" || !user) return;
+    operation(async () => {
+      apply(
+        await native<Library>("locate", {
+          user,
+          gameId: game.id,
+          path: value,
+        }),
+      );
+      setSelected(null);
+      setCustom(false);
+      setNotice(`${game.title} found. Press Play to start tracking it.`);
     });
   };
   const openGame = (game: CatalogueGame) => {
@@ -1028,10 +1180,97 @@ export default function App() {
       libraryImageUrl: job.image || job.preparation?.image,
     });
   };
+  const collections = library.preferences.collections ?? [];
+  const saveCollections = (next: NonNullable<Library["preferences"]["collections"]>) =>
+    operation(() =>
+      persist({
+        ...libraryRef.current,
+        preferences: {
+          ...libraryRef.current.preferences,
+          collections: next,
+          updated_at: stamp(),
+        },
+      }),
+    );
+  const scanFolder = async () => {
+    if (!user) {
+      askAccount();
+      return;
+    }
+    try {
+      const folder = await open({
+        directory: true,
+        multiple: false,
+        title: "Choose the folder that contains your games",
+      });
+      if (typeof folder !== "string") return;
+      await operation(async () => {
+        const results = await native<ScanResult[]>("scan_folder", { user, path: folder });
+        setScan({ folder, results });
+      });
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+  };
+  const addScanned = (items: ScanResult[]) =>
+    operation(async () => {
+      if (!user) return;
+      const key = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+      let latest: Library | null = null;
+      let linkedCount = 0;
+      for (const item of items) {
+        // Link to the catalogue when the title matches, so the game gets its artwork, page and stats.
+        let match: CatalogueGame | undefined;
+        try {
+          const found = await native<Catalogue>("catalogue", {
+            query: item.title,
+            page: 1,
+            genres: [],
+          });
+          const wanted = key(item.title);
+          match = found.edges.find((g) => key(g.title) === wanted);
+        } catch {
+          match = undefined;
+        }
+        const shop = match ? match.shop : "custom";
+        const object_id = match ? match.objectId : crypto.randomUUID();
+        const id = `${shop}:${object_id}`;
+        if (match) linkedCount += 1;
+        latest = await native<Library>("install", {
+          user,
+          gameId: id,
+          install: { executable: item.executable, save_dir: "", arguments: [] },
+          game: {
+            id,
+            shop,
+            object_id,
+            title: match ? match.title : item.title.replace(/[_-]+/g, " ").trim(),
+            image: match ? image(match) : "",
+            favorite: false,
+            deleted: false,
+            updated_at: stamp(),
+          },
+        });
+      }
+      if (latest) apply(latest);
+      try {
+        await sync(user);
+      } catch (e) {
+        setProblem(`Saved on this PC. ${errorText(e)}`);
+      }
+      setScan(null);
+      setNotice(
+        `Added ${items.length} ${items.length === 1 ? "game" : "games"}; ${linkedCount} matched the catalogue with artwork and details.`,
+      );
+    });
   const visibleGames = games
     .filter(
       (g) =>
         (!onlyFavorites || g.favorite) &&
+        (!collectionId ||
+          !!collections
+            .find((c) => c.id === collectionId)
+            ?.game_ids.includes(g.id)) &&
         (!onlyInstalled || !!library.installs[g.id]?.executable) &&
         g.title.toLowerCase().includes(query.toLowerCase()),
     )
@@ -1121,7 +1360,12 @@ export default function App() {
                     .toLowerCase()
                     .includes(sideFilter.trim().toLowerCase()),
                 )
-                .sort((a, b) => a.title.localeCompare(b.title))
+                .sort(
+                  (a, b) =>
+                    Number(active.includes(b.id)) -
+                      Number(active.includes(a.id)) ||
+                    a.title.localeCompare(b.title),
+                )
                 .map((g) => {
                   const playing = active.includes(g.id);
                   const installed = !!library.installs[g.id]?.executable;
@@ -1132,7 +1376,8 @@ export default function App() {
                   return (
                     <div
                       className={
-                        current ? "sidebar-game current" : "sidebar-game"
+                        (current ? "sidebar-game current" : "sidebar-game") +
+                        (playing ? " is-playing" : "")
                       }
                       key={g.id}
                     >
@@ -1153,16 +1398,16 @@ export default function App() {
                                 : "side-game__state"
                             }
                           >
-                            {playing
-                              ? "Playing now"
-                              : installed
+                            {playing ? (
+                              <>
+                                <i className="live-dot" />
+                                Playing
+                              </>
+                            ) : installed
                                 ? "Installed"
                                 : "Not installed"}
                           </small>
                         </span>
-                        {playing && (
-                          <span className="playing-dot" title="Playing" />
-                        )}
                       </button>
                       {installed && (
                         <button
@@ -1307,6 +1552,7 @@ export default function App() {
 
             {page === "discover" && (
               <HydraHome
+                sourceKey={sourceKey}
                 onGame={openGame}
                 onSearch={() => setPage("catalogue")}
               />
@@ -1329,6 +1575,12 @@ export default function App() {
                   setGenres(value);
                   setCataloguePage(1);
                 }}
+                extra={extra}
+                onExtra={(value) => {
+                  setExtra(value);
+                  setCataloguePage(1);
+                }}
+                sources={sources}
                 onPage={setCataloguePage}
                 onGame={openGame}
                 onLibrary={() => setPage("library")}
@@ -1359,6 +1611,12 @@ export default function App() {
                 member={isMember(`${detail.shop}:${detail.objectId}`)}
                 onOpenGame={openGame}
                 onAdd={() => add(detail)}
+                onLocate={() => {
+                  const g = games.find(
+                    (x) => x.id === `${detail.shop}:${detail.objectId}`,
+                  );
+                  if (g) locate(g);
+                }}
                 onRemove={() => {
                   const g = games.find(
                     (x) => x.id === `${detail.shop}:${detail.objectId}`,
@@ -1436,10 +1694,30 @@ export default function App() {
                       return;
                     }
                     setCustomTitle("");
+                    setLinked(null);
+                    setMatches([]);
                     setPaths({ executable: "", save_dir: "", arguments: [] });
-                    setArgumentText("[]");
+                    setArgumentText("");
                     setCustom(true);
                   }}
+                />
+                <CollectionBar
+                  collections={collections}
+                  selected={collectionId}
+                  busy={busy}
+                  onSelect={setCollectionId}
+                  onCreate={(name) => {
+                    const id = crypto.randomUUID();
+                    saveCollections([...collections, { id, name, game_ids: [] }]);
+                    setCollectionId(id);
+                    setEditCollection(id);
+                  }}
+                  onDelete={(id) => {
+                    saveCollections(collections.filter((c) => c.id !== id));
+                    setCollectionId(null);
+                  }}
+                  onEdit={setEditCollection}
+                  onScan={scanFolder}
                 />
                 {visibleGames.length ? (
                   <div className="library__games-scroll">
@@ -1701,6 +1979,19 @@ export default function App() {
                       key={user || "guest"}
                       user={user || undefined}
                       onSignIn={askAccount}
+                      onChanged={(list) => {
+                        const steam = list.filter(
+                          (c) => c.provider === "steam",
+                        );
+                        persist({
+                          ...libraryRef.current,
+                          preferences: {
+                            ...libraryRef.current.preferences,
+                            integrations: steam,
+                            updated_at: stamp(),
+                          },
+                        }).catch((e) => setProblem(errorText(e)));
+                      }}
                       onImport={async (incoming) => {
                         if (!user) {
                           askAccount();
@@ -1732,6 +2023,24 @@ export default function App() {
                   ) : settingsTab === "general" ? (
                     <>
                       <DownloadPreferences />
+                      {desktop && (
+                        <SystemSettings
+                          value={device.system}
+                          onChange={async (system) => {
+                            const previous = device;
+                            const next = { ...device, system };
+                            setDevice(next);
+                            try {
+                              await native<DeviceSettings>("settings_update", {
+                                settings: next,
+                              });
+                            } catch (error) {
+                              setDevice(previous);
+                              setProblem(errorText(error));
+                            }
+                          }}
+                        />
+                      )}
                       <UpdateSettings />
                     </>
                   ) : (
@@ -1882,23 +2191,84 @@ export default function App() {
             }}
           />
         )}
-        {custom && (
+        {selected && custom && (
+          <Modal title={`Locate ${selected.title}`} onClose={clearModal}>
+            <p className="modal-intro">
+              Already have this game on your PC? Choose the folder it is
+              installed in and Noir will find the game and track it from there.
+            </p>
+            {problem && (
+              <p className="form-error" role="alert">
+                {problem}
+              </p>
+            )}
+            <div className="locate-actions">
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={() => pickLocation(selected, true)}
+              >
+                <FolderOpen size={17} /> {busy ? "Looking..." : "Choose game folder"}
+              </button>
+              <button
+                className="button subtle"
+                disabled={busy}
+                onClick={() => pickLocation(selected, false)}
+              >
+                Choose the .exe instead
+              </button>
+            </div>
+          </Modal>
+        )}
+        {custom && !selected && (
           <Modal
-            title={
-              custom ? "Connect a game" : (selected?.title ?? "Game settings")
-            }
+            title="Connect a game"
             onClose={clearModal}
           >
             <form onSubmit={submitPaths}>
-              {custom && (
+              {custom && !selected && (
                 <label className="field">
                   <span>Game title</span>
                   <input
                     required
                     value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
+                    onChange={(e) => {
+                      setCustomTitle(e.target.value);
+                      setLinked(null);
+                    }}
                     disabled={busy}
+                    autoComplete="off"
                   />
+                  {linked ? (
+                    <small className="muted">
+                      Matched to the catalogue: artwork, achievements and save
+                      detection will work for this game.
+                    </small>
+                  ) : matches.length ? (
+                    <div className="match-list" role="listbox">
+                      <small className="muted">
+                        Pick the catalogue entry to enable achievements and
+                        save detection:
+                      </small>
+                      {matches.map((m) => (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected="false"
+                          key={`${m.shop}:${m.objectId}`}
+                          className="match-item"
+                          onClick={() => {
+                            setLinked(m);
+                            setCustomTitle(m.title);
+                            setMatches([]);
+                          }}
+                        >
+                          {image(m) && <img src={image(m)} alt="" />}
+                          <span>{m.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </label>
               )}
               {custom ? (
@@ -1983,13 +2353,13 @@ export default function App() {
                   </label>
                   <label className="field">
                     <span>
-                      Launch arguments <small>JSON array, optional</small>
+                      Launch options <small>optional, for example -windowed -nosplash</small>
                     </span>
                     <input
                       value={argumentText}
                       onChange={(e) => setArgumentText(e.target.value)}
                       disabled={busy}
-                      placeholder='["-windowed"]'
+                      placeholder="-windowed -skipintro"
                     />
                   </label>
                 </>
@@ -2005,19 +2375,6 @@ export default function App() {
                 </p>
               )}
               <div className="modal-actions">
-                {selected && (
-                  <button
-                    type="button"
-                    className="button danger"
-                    disabled={busy || active.includes(selected.id)}
-                    onClick={() => {
-                      setRemove(selected);
-                      setSelected(null);
-                    }}
-                  >
-                    Remove from library
-                  </button>
-                )}
                 {custom && (
                   <button className="button primary" disabled={busy}>
                     {busy ? "Saving..." : "Connect game"}
@@ -2026,6 +2383,30 @@ export default function App() {
               </div>
             </form>
           </Modal>
+        )}
+        {scan && (
+          <ScanResults
+            folder={scan.folder}
+            results={scan.results}
+            busy={busy}
+            onAdd={addScanned}
+            onClose={() => setScan(null)}
+          />
+        )}
+        {editCollection && collections.some((c) => c.id === editCollection) && (
+          <CollectionGames
+            collection={collections.find((c) => c.id === editCollection)!}
+            games={games}
+            onClose={() => setEditCollection(null)}
+            onSave={(ids) => {
+              saveCollections(
+                collections.map((c) =>
+                  c.id === editCollection ? { ...c, game_ids: ids } : c,
+                ),
+              );
+              setEditCollection(null);
+            }}
+          />
         )}
         {cloudDecision && (
           <Modal

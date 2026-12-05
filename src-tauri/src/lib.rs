@@ -1,4 +1,5 @@
 mod catalogue;
+mod discord;
 mod desktop;
 mod downloads;
 mod email_auth;
@@ -29,6 +30,11 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::{Emitter, Manager, State};
 use tokio::sync::Mutex;
 
+/// A path without Windows' extended-length "\\?\\" prefix, which looks odd and confuses comparisons.
+fn plain_path(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(text)
+}
 struct Engine {
     store: Store,
     libraries: HashMap<String, Library>,
@@ -187,6 +193,10 @@ async fn request(
                 "epic" => service.epic_sync(user).await,
                 _ => Err("Unsupported integration".into()),
             },
+            "integration_restore" => {
+                service.restore(user, &input["connections"])?;
+                service.list(user)
+            }
             "integration_disconnect" => {
                 service
                     .disconnect(&app, user, field(&input, "provider")?)
@@ -328,6 +338,10 @@ async fn request(
     if action == "open_url" {
         downloads::open_url(field(&input, "url")?)?;
         return Ok(Value::Null);
+    }
+    if action == "catalogue_filters" {
+        let root = state.0.lock().await.store.root.clone();
+        return catalogue::filters(&root).await;
     }
     if action == "catalogue" {
         let root = state.0.lock().await.store.root.clone();
@@ -525,14 +539,105 @@ async fn request(
             if !library.games.iter().any(|g| g.id == id && !g.deleted) {
                 let game: Game = serde_json::from_value(input["game"].clone())
                     .map_err(|_| "Add this game to your library first")?;
-                if game.id != id || game.shop != "custom" || game.deleted {
-                    return Err("Invalid custom game".into());
+                let linked = game.shop != "custom"
+                    && !game.object_id.is_empty()
+                    && game.id == format!("{}:{}", game.shop, game.object_id);
+                if game.id != id || game.deleted || !(game.shop == "custom" || linked) {
+                    return Err("Invalid game".into());
                 }
                 library.games.push(game);
             }
             library.installs.insert(id.into(), install);
             engine.persist(user)?;
             Ok(json!(engine.library(user)?))
+        }
+        "locate" => {
+            let id = field(&input, "gameId")?;
+            let path = PathBuf::from(field(&input, "path")?);
+            let root = engine.store.root.clone();
+            let library = engine.library(user)?;
+            if library.active.iter().any(|g| g.game_id == id) {
+                return Err("Close the game before changing its location".into());
+            }
+            let title = library
+                .games
+                .iter()
+                .find(|g| g.id == id && !g.deleted)
+                .ok_or("Add this game to your library first")?
+                .title
+                .clone();
+            let exe = if path.is_file() {
+                if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("exe")) {
+                    return Err("Choose the game's .exe file or its folder".into());
+                }
+                path
+            } else if path.is_dir() {
+                preparation::detect(&root, &title, id, &path).await?.ok_or(
+                    "Noir couldn't tell which file launches this game. Choose the game's .exe instead.",
+                )?
+            } else {
+                return Err("That location does not exist".into());
+            };
+            let library = engine.library(user)?;
+            let mut install = library.installs.get(id).cloned().unwrap_or_default();
+            install.executable = plain_path(&exe);
+            library.installs.insert(id.into(), install);
+            engine.persist(user)?;
+            Ok(json!(engine.library(user)?))
+        }
+        "discord_status" => Ok(discord::status()),
+        "scan_folder" => {
+            let root = engine.store.root.clone();
+            let folder = PathBuf::from(field(&input, "path")?);
+            if !folder.is_dir() {
+                return Err("Choose a folder that contains your games".into());
+            }
+            let owned: Vec<String> = engine
+                .library(user)?
+                .games
+                .iter()
+                .filter(|g| !g.deleted)
+                .map(|g| preparation::normalized(&g.title))
+                .collect();
+            let known: Vec<String> = engine
+                .library(user)?
+                .installs
+                .values()
+                .map(|i| i.executable.to_lowercase().replace('/', "\\"))
+                .collect();
+            let mut found = Vec::new();
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(&folder)
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            entries.sort();
+            for dir in entries.into_iter().take(300) {
+                let name = dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let exact = preparation::detect(&root, &name, "", &dir).await.ok().flatten();
+                let guessed = exact.is_none();
+                let exe = match exact {
+                    Some(exe) => Some(exe),
+                    None => {
+                        let (d, n) = (dir.clone(), name.clone());
+                        tokio::task::spawn_blocking(move || preparation::guess(&d, &n))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                };
+                if let Some(exe) = exe {
+                    let text = plain_path(&exe);
+                    let already = known.contains(&text.to_lowercase().replace('/', "\\"))
+                        || owned.contains(&preparation::normalized(&name));
+                    found.push(json!({"title": name, "folder": dir.to_string_lossy(), "executable": text, "added": already, "guess": guessed}));
+                }
+            }
+            Ok(json!(found))
         }
         "launch" => {
             let id = field(&input, "gameId")?;
@@ -634,6 +739,20 @@ async fn request(
 }
 
 /// Earlier builds were called Panther and stored data under com.panther.launcher; carry it over once.
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+fn shutdown(app: tauri::AppHandle) {
+    static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !CLOSING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let downloads = app.state::<AppState>().2.clone();
+        tauri::async_runtime::spawn(async move { downloads.flush().await; app.exit(0); });
+    }
+}
 fn migrate_app_data(new_dir: std::path::PathBuf) {
     let Some(parent) = new_dir.parent() else { return };
     let old = parent.join("com.panther.launcher");
@@ -643,9 +762,26 @@ fn migrate_app_data(new_dir: std::path::PathBuf) {
 }
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_process::init()).plugin(tauri_plugin_updater::Builder::new().build())
+    tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app,_args,_cwd| { show_main(app); })).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_process::init()).plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             migrate_app_data(app.path().app_data_dir()?);
+            {
+                use tauri::{menu::{Menu,MenuItem},tray::{MouseButton,MouseButtonState,TrayIconBuilder,TrayIconEvent}};
+                let device=settings::read(&app.path().app_data_dir()?).unwrap_or_default();
+                settings::CLOSE_TO_TRAY.store(device.system.close_to_tray,std::sync::atomic::Ordering::SeqCst);
+                settings::DISCORD_PRESENCE.store(device.system.discord_presence,std::sync::atomic::Ordering::SeqCst);
+                let open=MenuItem::with_id(app,"open","Open Noir",true,None::<&str>)?;
+                let quit=MenuItem::with_id(app,"quit","Quit Noir",true,None::<&str>)?;
+                let menu=Menu::with_items(app,&[&open,&quit])?;
+                let mut tray=TrayIconBuilder::with_id("noir").tooltip("Noir").menu(&menu).show_menu_on_left_click(false)
+                    .on_menu_event(|app,event| match event.id.as_ref() { "open"=>show_main(app), "quit"=>shutdown(app.clone()), _=>{} })
+                    .on_tray_icon_event(|tray,event| if let TrayIconEvent::Click{button:MouseButton::Left,button_state:MouseButtonState::Up,..}=event { show_main(tray.app_handle()); });
+                if let Some(icon)=app.default_window_icon() { tray=tray.icon(icon.clone()); }
+                tray.build(app)?;
+                if std::env::args().any(|a| a=="--minimized") {
+                    if let Some(window)=app.get_webview_window("main") { let _=window.hide(); }
+                }
+            }
             app.manage(Arc::new(email_auth::EmailAuth::default()));
             let store=Store::new(app.path().app_data_dir()?).map_err(std::io::Error::other)?;
             let engine=Arc::new(Mutex::new(Engine{store,libraries:HashMap::new(),clocks:HashMap::new()}));
@@ -685,6 +821,11 @@ pub fn run() {
                             Err(message)=>{plan.state="needs_attention".into();plan.message=message;let _=download_state.update_preparation(&job.gid,plan).await;}
                         }
                     }
+                    {
+                        let playing=engine.libraries.values().find_map(|l|l.active.first().and_then(|a|l.games.iter().find(|g|g.id==a.game_id)).map(|g|g.title.clone()));
+                        let enabled=settings::DISCORD_PRESENCE.load(std::sync::atomic::Ordering::SeqCst);
+                        let _=tauri::async_runtime::spawn_blocking(move||discord::sync(playing.as_deref(),enabled)).await;
+                    }
                     if !engine.libraries.values().any(|l|!l.active.is_empty()) { continue; }
                     system.refresh_processes_specifics(ProcessesToUpdate::All,true,ProcessRefreshKind::nothing());
                     let users=engine.libraries.keys().cloned().collect::<Vec<_>>();
@@ -711,12 +852,11 @@ pub fn run() {
         .on_window_event(|window,event| {
             if window.label() != "main" { return; }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                 api.prevent_close();
-                if !CLOSING.swap(true,std::sync::atomic::Ordering::SeqCst) {
-                    let app=window.app_handle().clone();
-                    let downloads=app.state::<AppState>().2.clone();
-                    tauri::async_runtime::spawn(async move { downloads.flush().await; app.exit(0); });
+                if settings::CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = window.hide();
+                } else {
+                    shutdown(window.app_handle().clone());
                 }
             }
         })

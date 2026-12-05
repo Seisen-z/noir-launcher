@@ -20,7 +20,7 @@ const SPOTLIGHT = { shop: "steam", objectId: "271590", title: "Grand Theft Auto 
 const plain = (html?: string) =>
   (html ?? "").replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
 
-let cache: { at: number; feed: Feed } | null = null;
+let cache: { at: number; feed: Feed; key: string } | null = null;
 const sourcesOf = (g: HomeGame) => (g.downloadSources ?? []) as string[];
 
 /** Average colour of the hero art, used for the "View Details" button like Hydra does. */
@@ -127,7 +127,9 @@ const count = (g: HomeGame) => {
 export function HydraHome({
   onGame,
   onSearch,
+  sourceKey = "",
 }: {
+  sourceKey?: string;
   onGame: (game: CatalogueGame) => void;
   onSearch: () => void;
 }) {
@@ -135,7 +137,13 @@ export function HydraHome({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (cache && Date.now() - cache.at < 600_000 && attempt === 0) return;
+    if (
+      cache &&
+      cache.key === sourceKey &&
+      Date.now() - cache.at < 600_000 &&
+      attempt === 0
+    )
+      return;
     let live = true;
     setError("");
     Promise.all([
@@ -156,14 +164,14 @@ export function HydraHome({
             libraryImageUrl: spotlight?.assets.libraryImageUrl,
           },
         };
-        cache = { at: Date.now(), feed: value };
+        cache = { at: Date.now(), feed: value, key: sourceKey };
         if (live) setFeed(value);
       })
       .catch((e) => live && setError(String((e as Error)?.message ?? e)));
     return () => {
       live = false;
     };
-  }, [attempt]);
+  }, [attempt, sourceKey]);
   const hero = feed?.featured ?? null;
   const accent = useAccent(hero?.libraryHeroImageUrl);
   if (!feed)
