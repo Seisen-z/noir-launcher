@@ -1,0 +1,36 @@
+{
+  "name": "panther-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "node tests/ui-smoke.mjs",
+    "test:native": "node tests/run-native.mjs",
+    "format": "prettier --write src tests package.json tsconfig.json vite.config.ts"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans": "^5.3.0",
+    "@supabase/supabase-js": "^2.105.4",
+    "@tauri-apps/api": "2.11.0",
+    "@tauri-apps/plugin-dialog": "2.7.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "lucide-react": "^0.378.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.0",
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.1",
+    "playwright": "^1.65.2",
+    "prettier": "^3.10.2",
+    "typescript": "^5.4.5",
+    "vite": "^5.4.0"
+  }
+}

@@ -1,0 +1,6 @@
+aria2 1.37.0
+Copyright: the aria2 authors.
+License: GNU General Public License version 2.
+Official release and corresponding source: https://github.com/aria2/aria2/releases/tag/release-1.37.0
+License text: https://github.com/aria2/aria2/blob/release-1.37.0/COPYING
+This standalone engine is controlled by Panther over authenticated localhost JSON-RPC.

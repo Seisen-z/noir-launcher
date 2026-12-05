@@ -1,0 +1,29 @@
+# dependencies and build output
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+release/
+.npm-cache/
+
+# secrets and signing keys - never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+updater.key*
+.noir/
+
+# private backend, QA and handoff material
+supabase/
+verification/
+HANDOFF*
+tests/live-*
+tests/native-*
+tests/_*
+.claude/
+*.log
+*.local
