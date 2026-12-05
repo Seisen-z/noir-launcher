@@ -78,37 +78,51 @@ fn run(app: AppHandle, switches: Vec<String>) -> Result<(), String> {
         .args(&args)
         .spawn()
         .map_err(|e| format!("Could not start the installer: {e}"))?;
-    let (mut last_bytes, mut last_at, mut speed) = (0u64, Instant::now(), 0f64);
+    // Progress only ever moves forward, in small steps, so no part of the bar is skipped. Real growth
+    // of the install folder and an elapsed-time estimate both pull it forward; the step limit smooths them.
+    let step_limit = (expected / 200).max(1);
+    let (mut shown, mut last_at, mut speed) = (0u64, Instant::now(), 0f64);
+    let emit = |app: &AppHandle, shown: u64, speed: f64| {
+        let _ = app.emit(
+            "setup-progress",
+            json!({"phase": "unpack", "done": shown, "total": expected, "speed": speed}),
+        );
+    };
+    emit(&app, 0, 0.0);
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(60));
         let bytes = folder_size(&install_dir()).saturating_sub(before);
+        let elapsed = began.elapsed().as_secs_f64();
+        let timed = (expected as f64 * 0.9 * (1.0 - (-elapsed / 6.0).exp())) as u64;
+        let target = bytes.max(timed).min(expected / 100 * 97);
+        let next = target.min(shown + step_limit).max(shown);
         let now = Instant::now();
         let seconds = now.duration_since(last_at).as_secs_f64().max(0.001);
-        let instant = bytes.saturating_sub(last_bytes) as f64 / seconds;
-        speed = if speed == 0.0 { instant } else { speed * 0.7 + instant * 0.3 };
-        last_bytes = bytes;
+        let instant = (next - shown) as f64 / seconds;
+        speed = if speed == 0.0 { instant } else { speed * 0.8 + instant * 0.2 };
+        shown = next;
         last_at = now;
-        // An update rewrites files that are already there, so the folder barely grows. Blend in an
-        // elapsed-time estimate so the bar keeps moving, and let real growth win when it is larger.
-        let elapsed = began.elapsed().as_secs_f64();
-        let timed = (expected as f64 * 0.97 * (1.0 - (-elapsed / 4.0).exp())) as u64;
-        let shown = bytes.max(timed).min(expected / 100 * 98);
-        let rate = if speed > 1.0 { speed } else { shown as f64 / elapsed.max(0.2) };
-        let _ = app.emit(
-            "setup-progress",
-            json!({"phase": "unpack", "done": shown, "total": expected, "speed": rate}),
-        );
+        emit(&app, shown, speed);
     };
+    if status.success() {
+        // Finish the unpack bar properly before the next stage starts.
+        let steps = 40u64;
+        for i in 1..=steps {
+            let at = shown + (expected - shown) * i / steps;
+            emit(&app, at, speed);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
     let _ = fs::remove_dir_all(&dir);
     if !status.success() {
         return Err(format!("The installer stopped with code {}.", status.code().unwrap_or(-1)));
     }
-    for step in 1..=4 {
-        let _ = app.emit("setup-progress", json!({"phase": "check", "done": step, "total": 4}));
-        std::thread::sleep(Duration::from_millis(220));
+    for step in 1..=40 {
+        let _ = app.emit("setup-progress", json!({"phase": "check", "done": step, "total": 40}));
+        std::thread::sleep(Duration::from_millis(25));
     }
     if installed_exe().is_none() {
         return Err("Noir was installed, but its program file could not be found.".into());
