@@ -10,6 +10,9 @@
   header { height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 16px; border-bottom: 1px solid #1d2022; }
   header .name { font-weight: 600; font-size: 13px; color: #aeb3b8; letter-spacing: .02em; }
   header button { width: 36px; height: 30px; border: 0; background: transparent; color: #9aa0a6; border-radius: 6px; font-size: 16px; cursor: pointer; }
+  header .ctl { display: flex; gap: 2px; }
+  header button { line-height: 1; padding: 0; }
+  header #x:hover { background: #c42b1c; color: #fff; }
   header button:hover { background: #1f2224; color: #fff; }
   main { flex: 1; padding: 22px 26px 26px; display: flex; flex-direction: column; min-height: 0; }
   .screen { display: none; flex: 1; flex-direction: column; min-height: 0; }
@@ -52,7 +55,7 @@
 <body>
 <header data-tauri-drag-region>
   <span class="name" data-tauri-drag-region>Noir Setup</span>
-  <button id="min" aria-label="Minimize" title="Minimize">&minus;</button><button id="x" aria-label="Close" title="Close">&times;</button>
+  <div class="ctl"><button id="min" aria-label="Minimize" title="Minimize">&minus;</button><button id="x" aria-label="Close" title="Close">&times;</button></div>
 </header>
 <main>
   <section class="screen on" id="welcome">
