@@ -1,6 +1,6 @@
 [package]
 name = "noir-setup"
-version = "1.0.2"
+version = "1.0.0"
 description = "Noir Setup"
 edition = "2021"
 
