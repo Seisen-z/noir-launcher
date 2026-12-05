@@ -67,6 +67,7 @@ fn run(app: AppHandle, switches: Vec<String>) -> Result<(), String> {
     })?;
     let expected = expected_bytes();
     let before = folder_size(&install_dir());
+    let began = Instant::now();
     // This window is the only interface: the real installer always runs silently.
     let mut args: Vec<String> = switches
         .into_iter()
@@ -90,9 +91,15 @@ fn run(app: AppHandle, switches: Vec<String>) -> Result<(), String> {
         speed = if speed == 0.0 { instant } else { speed * 0.7 + instant * 0.3 };
         last_bytes = bytes;
         last_at = now;
+        // An update rewrites files that are already there, so the folder barely grows. Blend in an
+        // elapsed-time estimate so the bar keeps moving, and let real growth win when it is larger.
+        let elapsed = began.elapsed().as_secs_f64();
+        let timed = (expected as f64 * 0.97 * (1.0 - (-elapsed / 4.0).exp())) as u64;
+        let shown = bytes.max(timed).min(expected / 100 * 98);
+        let rate = if speed > 1.0 { speed } else { shown as f64 / elapsed.max(0.2) };
         let _ = app.emit(
             "setup-progress",
-            json!({"phase": "unpack", "done": bytes.min(expected.saturating_sub(expected / 50)), "total": expected, "speed": speed}),
+            json!({"phase": "unpack", "done": shown, "total": expected, "speed": rate}),
         );
     };
     let _ = fs::remove_dir_all(&dir);
