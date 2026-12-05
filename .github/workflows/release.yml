@@ -48,11 +48,11 @@ jobs:
           export NOIR_INSTALLER="$nsis"
           (cd setup && npx tauri build --no-bundle)
           new="Noir_${TAG}.exe"
-          mkdir dist
-          cp setup/src-tauri/target/release/noir-setup.exe "dist/$new"
+          mkdir installer-out
+          cp setup/src-tauri/target/release/noir-setup.exe "installer-out/$new"
           # The updater downloads this same file, so it is signed with the updater key.
-          npx tauri signer sign "dist/$new"
-          sig=$(cat "dist/$new.sig")
+          npx tauri signer sign "installer-out/$new"
+          sig=$(cat "installer-out/$new.sig")
           echo "OLD=$oldname" >> "$GITHUB_ENV"
           echo "NEW=$new" >> "$GITHUB_ENV"
           echo "SIG=$sig" >> "$GITHUB_ENV"
@@ -65,7 +65,7 @@ jobs:
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D dist
           node -e '
             const fs = require("fs");
-            const file = "dist/latest.json";
+            const file = "installer-out/latest.json";
             const json = JSON.parse(fs.readFileSync(file, "utf8"));
             const target = Object.values(json.platforms).filter((p) => p.url.includes(process.env.OLD));
             if (!target.length) throw new Error("installer not found in latest.json");
@@ -75,6 +75,6 @@ jobs:
             }
             fs.writeFileSync(file, JSON.stringify(json, null, 2));
           '
-          gh release upload "$TAG" "dist/$NEW" dist/latest.json --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "installer-out/$NEW" installer-out/latest.json --clobber -R "$GITHUB_REPOSITORY"
           gh release delete-asset "$TAG" "$OLD" -y -R "$GITHUB_REPOSITORY"
           gh release delete-asset "$TAG" "$OLD.sig" -y -R "$GITHUB_REPOSITORY" || true

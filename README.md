@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="branding/noir-logo.svg" alt="Noir" width="160">
+  <img src="branding/noir-logo.svg" alt="Noir" width="72">
 </p>
 
 <h1 align="center">Noir</h1>
@@ -15,6 +15,33 @@
 Noir is a desktop app for managing your PC games in one place. Browse a catalogue, download and install games, keep a library with real playtime, and back up your save files to your own private cloud so they follow you to a new PC.
 
 It is built with Tauri 2 (Rust) and React, so it is small, starts quickly and uses little memory. Downloads run through an embedded aria2 engine.
+
+## App tour
+
+![Noir Home with its featured game and popular games](docs/screenshots/home.png)
+
+### Browse and explore
+
+| Catalogue | Game details |
+| --- | --- |
+| [![Browse games with search, sorting and filters](docs/screenshots/catalogue.png)](docs/screenshots/catalogue.png) | [![Game artwork, release information and personal progress](docs/screenshots/game-details.png)](docs/screenshots/game-details.png) |
+| Find games using search, filters and sorting. | Open a game's page for its artwork, information, download options and progress. |
+
+### Manage your games
+
+| Library | Downloads |
+| --- | --- |
+| [![Noir Library before adding games](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Noir Downloads with no transfers queued](docs/screenshots/downloads.png)](docs/screenshots/downloads.png) |
+| Keep your collection together and launch installed games. | Manage transfers and completed history. Shown with no downloads queued. |
+
+### Keep your setup and progress
+
+| Cloud saves | Settings |
+| --- | --- |
+| [![Noir Cloud saves sign-in page](docs/screenshots/cloud-saves.png)](docs/screenshots/cloud-saves.png) | [![Noir General settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| Sign in to access your private game-save backups. | Configure downloads, content preferences, notifications, integrations and sync. |
+
+Screenshots show the signed-out interface with public catalogue artwork. Library, downloads and cloud views show their initial states; no personal accounts, test transfers or private saves are included. Click a screenshot to view it at full size. Game artwork belongs to its respective owners.
 
 ## Features
 
