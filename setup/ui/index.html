@@ -83,8 +83,8 @@
   <section class="screen" id="finished">
     <div class="hero">
       <img src="logo.png" alt="" />
-      <h1>Noir is ready</h1>
-      <p>Everything was installed and checked.</p>
+      <h1 id="fin-title">Noir is ready</h1>
+      <p id="fin-text">Everything was installed and checked.</p>
       <button class="primary" id="open">Open Noir</button>
     </div>
   </section>
@@ -117,7 +117,10 @@ const mib = (b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0);
 const NAMES = { prepare: "PREPARE", unpack: "UNPACK", check: "CHECK FILES" };
 function onProgress(e) {
   const { phase, done = 0, total = 1, speed = 0 } = e;
-  if (phase === "done") { show("finished"); return; }
+  if (phase === "done") {
+    if (updating) { setTimeout(() => tauri.core.invoke("launch"), 1200); $("fin-title").textContent = "Noir is up to date"; $("fin-text").textContent = "Opening Noir..."; $("open").style.display = "none"; }
+    show("finished"); return;
+  }
   const f = Math.min(1, done / total);
   let prepared = 1, unpacked = 0, checked = 0, overall;
   if (phase === "prepare") { prepared = f; overall = f * 0.1; }
@@ -127,7 +130,8 @@ function onProgress(e) {
   $("pct").textContent = Math.floor(overall * 100) + "%";
   $("phase").textContent = NAMES[phase];
   ["prepare", "unpack", "check"].forEach((p) => $("c-" + p).classList.toggle("on", p === phase));
-  $("what").textContent = phase === "prepare" ? "Preparing the installer..." : phase === "unpack" ? "Installing Noir..." : "Checking files...";
+  const verb = updating ? "Updating" : "Installing";
+  $("what").textContent = phase === "prepare" ? "Preparing the installer..." : phase === "unpack" ? verb + " Noir..." : "Checking files...";
   if (phase === "unpack") {
     $("s-size").textContent = mib(done) + " MiB of " + mib(total) + " MiB";
     $("s-speed").textContent = speed > 0 ? mib(speed) + " MiB/s" : "-";
@@ -135,8 +139,10 @@ function onProgress(e) {
     $("s-eta").textContent = left === null ? "-" : left <= 1 ? "about 1 s" : "about " + left + " s";
   }
 }
+let updating = false;
 async function start() {
   show("working"); paint(0, 0, 0); onProgress({ phase: "prepare", done: 0, total: 1 });
+  if (updating) $("what").textContent = "Updating Noir...";
   try { await tauri.core.invoke("install"); }
   catch (err) { $("why").textContent = String(err); show("failed"); }
 }
@@ -144,8 +150,11 @@ $("go").onclick = start; $("retry").onclick = start;
 $("x").onclick = () => tauri ? tauri.core.invoke("close") : window.close();
 $("min").onclick = () => tauri && tauri.window.getCurrentWindow().minimize();
 $("open").onclick = () => tauri && tauri.core.invoke("launch");
-if (tauri) tauri.event.listen("setup-progress", (e) => onProgress(e.payload));
-else if (location.hash.startsWith("#demo")) {
+if (tauri) {
+  tauri.event.listen("setup-progress", (e) => onProgress(e.payload));
+  tauri.core.invoke("is_update").then((yes) => { if (yes) { updating = true; start(); } });
+}
+if (!tauri && location.hash.startsWith("#demo")) {
   // Browser preview with fake progress (used for screenshots only).
   const at = Number(location.hash.split("=")[1] || 57) / 100; show("working");
   const total = 75e6; onProgress({ phase: "unpack", done: total * ((at - 0.1) / 0.82), total, speed: 96 * 1048576 });

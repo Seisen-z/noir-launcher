@@ -9,7 +9,10 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
+
+/// Switches Noir's updater started this program with (empty for a normal install).
+struct Launch(Vec<String>);
 
 static INSTALLER: &[u8] = include_bytes!(env!("NOIR_INSTALLER_PATH"));
 
@@ -56,7 +59,7 @@ fn installed_exe() -> Option<PathBuf> {
         .map(|n| install_dir().join(n))
         .find(|p| p.is_file())
 }
-fn run(app: AppHandle) -> Result<(), String> {
+fn run(app: AppHandle, switches: Vec<String>) -> Result<(), String> {
     let dir = staging();
     let installer = dir.join("installer.exe");
     unpack(&installer, |done, total| {
@@ -64,8 +67,14 @@ fn run(app: AppHandle) -> Result<(), String> {
     })?;
     let expected = expected_bytes();
     let before = folder_size(&install_dir());
+    // This window is the only interface: the real installer always runs silently.
+    let mut args: Vec<String> = switches
+        .into_iter()
+        .filter(|a| !a.eq_ignore_ascii_case("/P") && !a.eq_ignore_ascii_case("/S"))
+        .collect();
+    args.push("/S".into());
     let mut child = Command::new(&installer)
-        .arg("/S")
+        .args(&args)
         .spawn()
         .map_err(|e| format!("Could not start the installer: {e}"))?;
     let (mut last_bytes, mut last_at, mut speed) = (0u64, Instant::now(), 0f64);
@@ -101,10 +110,15 @@ fn run(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
-async fn install(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || run(app))
+async fn install(app: AppHandle, launch: State<'_, Launch>) -> Result<(), String> {
+    let switches = launch.0.clone();
+    tauri::async_runtime::spawn_blocking(move || run(app, switches))
         .await
         .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn is_update(launch: State<'_, Launch>) -> bool {
+    !launch.0.is_empty()
 }
 #[tauri::command]
 fn launch(app: AppHandle) -> Result<(), String> {
@@ -118,24 +132,12 @@ fn close(app: AppHandle) {
     app.exit(0);
 }
 fn main() {
-    // Noir's updater starts this file with installer switches (/P, /R, ...): pass them to the real installer.
+    // Noir's updater starts this file with installer switches (/P, /R, ...). The window still opens,
+    // starts by itself and reopens Noir when done.
     let args: Vec<String> = env::args().skip(1).collect();
-    if !args.is_empty() {
-        let installer = staging().join("installer.exe");
-        let code = unpack(&installer, |_, _| {})
-            .and_then(|_| {
-                Command::new(&installer)
-                    .args(&args)
-                    .status()
-                    .map_err(|e| e.to_string())
-            })
-            .map(|s| s.code().unwrap_or(0))
-            .unwrap_or(1);
-        let _ = fs::remove_dir_all(staging());
-        std::process::exit(code);
-    }
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![install, launch, close])
+        .manage(Launch(args))
+        .invoke_handler(tauri::generate_handler![install, launch, close, is_update])
         .run(tauri::generate_context!())
         .expect("Noir Setup could not start");
 }
